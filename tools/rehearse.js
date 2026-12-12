@@ -82,8 +82,8 @@ export async function rehearsal(page, origin, monitor) {
   assert.equal(await exact(page, 'issue').isDisabled(), true);
 
   monitor.boundary('revision');
-  await controls(page, 'signal', {level: 65, pan: -27});
-  await controls(page, 'texture', {source: 'paving', level: 48, pan: 39, delay: 115});
+  await controls(page, 'signal', {level: 55, pan: 0});
+  await controls(page, 'texture', {source: 'wings', level: 95, pan: 0, delay: 0});
   const safe = await operation(page, exact(page, 'save'), 'save');
   assert.equal(safe.signal.safe, true);
   assert.equal(safe.rehearsal, null);
@@ -119,10 +119,91 @@ export async function rehearsal(page, origin, monitor) {
   const entry = await page.request.get(origin + '/api/exhibitions/' + released.key).then(reply => reply.json());
   assert.equal(entry.revision, safe.revision);
   assert.equal(entry.rehearsal.fingerprint, approved.rehearsal.fingerprint);
+
+  const seam = await runSeam(page, origin, monitor, released.key);
   return {
     initial, final: await monitor.metrics(),
     original: {strongLabel, firstBreach: strong.signal.firstBreach, safeLabel, restored,
-      peaks: entry.rehearsal.peaks, key: entry.key, revision: entry.revision, fingerprint: entry.plan.fingerprint},
+      peaks: entry.rehearsal.peaks, key: entry.key, revision: entry.revision, fingerprint: entry.plan.fingerprint,
+      turnLabel: seam.turnLabel, seamLabel: seam.seamLabel, seamPeaks: seam.seamPeaks,
+      headKey: seam.headKey, tailKey: seam.tailKey, seamReceipt: seam.receipt},
     rows: monitor.rows(),
   };
+}
+
+async function runSeam(page, origin, monitor, archKey) {
+  await exact(page, 'scene', 'turn').click();
+  await exact(page, 'desk', 'turn').waitFor();
+  await controls(page, 'signal', {level: 88, pan: 0, delay: 0});
+  await controls(page, 'texture', {level: 52, pan: 0, delay: 0});
+  const turnSave = await operation(page, exact(page, 'save'), 'save');
+  assert.equal(turnSave.signal.safe, true);
+  await exact(page, 'audition').click();
+  monitor.boundary('turn-audio');
+  const turnLabel = await rehear(page);
+  await operation(page, exact(page, 'confirm'), 'hear');
+  await exact(page, 'gallery').click();
+  await page.locator('input[name="exhibit"]').fill('转角晚场');
+  await exact(page, 'issue').click();
+  await page.waitForFunction(() => document.getElementById('status').textContent.includes('办理已确认'));
+  const turnKey = (await page.request.get(origin + '/api/desk/turn/past').then(reply => reply.json()))[0].key;
+
+  monitor.boundary('seam-open');
+  await exact(page, 'seam').click();
+  await exact(page, 'bridge-proof').waitFor();
+  await page.locator('[name="overlap"]').fill('300');
+  await page.locator('[name="duck"]').fill('100');
+  const unsafeSeam = await operation(page, exact(page, 'bridge-save'), 'bridge-save');
+  assert.equal(unsafeSeam.signal.safe, false);
+  await page.locator('[data-bridge-proof] [data-warning="true"]').waitFor();
+  assert.equal(await page.locator('[data-bridge-confirm]').count(), 0);
+
+  monitor.boundary('seam-play');
+  await exact(page, 'bridge-listen').click();
+  await exact(page, 'bridge-measured').waitFor();
+  await exact(page, 'bridge-unsafe').waitFor();
+  assert.equal(await page.locator('[data-bridge-confirm]').count(), 0);
+
+  await page.locator('[name="overlap"]').fill('380');
+  await page.locator('[name="duck"]').fill('55');
+  const safeSeam = await operation(page, exact(page, 'bridge-save'), 'bridge-save');
+  assert.equal(safeSeam.signal.safe, true);
+  await page.locator('[data-bridge-proof] [data-warning="false"]').waitFor();
+  // 改动搭接后，上一版试听留下的确认入口必须消失
+  assert.equal(await page.locator('[data-bridge-confirm]').count(), 0);
+  await exact(page, 'bridge-listen').click();
+  await exact(page, 'bridge-measured').waitFor();
+  const seamLabel = await exact(page, 'bridge-measured').textContent();
+  await operation(page, exact(page, 'bridge-confirm'), 'bridge-hear');
+  await exact(page, 'bridge-confirmed').waitFor();
+
+  // 再改动搭接而不保存重听：确认入口不能继续使用
+  await page.locator('[name="overlap"]').fill('460');
+  assert.equal(await page.locator('[data-bridge-confirm]').count(), 0);
+  await page.locator('[name="overlap"]').fill('380');
+  await operation(page, exact(page, 'bridge-save'), 'bridge-save');
+  await exact(page, 'bridge-confirmed').waitFor();
+
+  monitor.boundary('seam-prehear');
+  await exact(page, 'bridge-prehear').click();
+  await exact(page, 'prehear-play').click();
+  await exact(page, 'prehear-done').waitFor();
+  assert.equal(await page.locator('[data-bridge-confirm]').count(), 0);
+
+  const download = page.waitForEvent('download');
+  await page.getByRole('link', {name: '下载接缝回执'}).click();
+  const file = await download;
+  assert.equal(file.suggestedFilename(), 'bridge-receipt.txt');
+  const slip = await file.createReadStream();
+  const pieces = [];
+  for await (const piece of slip) pieces.push(piece);
+  const receipt = Buffer.concat(pieces).toString()
+    .replace(/^接缝确认 .*$/mu, '接缝确认 <时间>');
+  assert.match(receipt, new RegExp(archKey, 'u'));
+  assert.match(receipt, new RegExp(turnKey, 'u'));
+  assert.match(receipt, new RegExp(safeSeam.plan.fingerprint, 'u'));
+  assert.match(receipt, /换展接缝回执/u);
+
+  return {turnLabel, seamLabel, seamPeaks: safeSeam.plan.signal.peaks,
+    headKey: archKey, tailKey: turnKey, receipt};
 }

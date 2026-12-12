@@ -19,6 +19,7 @@ function trackForm(detail, role, track) {
 export function editor(host, detail, actions) {
   const production = block({class: 'card', hidden: true, 'data-audience': true});
   const reading = block({class: 'card', hidden: true});
+  const seam = block({class: 'card', hidden: true, 'data-seam-panel': true});
   const label = node('h2', {'data-desk': detail.id}, detail.label);
   const save = node('button', {type: 'submit', 'data-save': true}, '保存工作版');
   const revision = paragraph('工作版 ' + detail.revision, {'data-revision': true});
@@ -32,6 +33,7 @@ export function editor(host, detail, actions) {
   let panel;
   let windowId = 0;
   let dirty = false;
+  let seamController;
 
   const form = formSubmit(node('form', {}, board, block({class: 'controls'}, save)), async () => {
     const tracks = Array.from(board.querySelectorAll('fieldset'), group => {
@@ -55,8 +57,11 @@ export function editor(host, detail, actions) {
   function viewArea(next, area) {
     audition?.abort();
     archive?.abort();
+    seamController?.abort();
+    seamController = null;
     reading.hidden = reading !== area;
     production.hidden = production !== area;
+    seam.hidden = seam !== area;
     panel = next;
     const serial = ++windowId;
     const controller = new AbortController();
@@ -94,11 +99,23 @@ export function editor(host, detail, actions) {
     }
   }
 
+  async function openSeam() {
+    const next = viewArea('seam', seam);
+    seamController = next.controller;
+    try {
+      const {bridgePanel} = await import('./bridge.js');
+      if (next.still()) await bridgePanel(seam, next.signal);
+    } catch (error) {
+      if (next.still()) seam.textContent = error.message;
+    }
+  }
+
   restoreForm();
   host.replaceChildren(label, paragraph(detail.subtitle, {class: 'desc'}),
     revision, heard, block({class: 'workspace'}, form),
     block({class: 'controls'}, action('开启试听', openListening, {'data-audition': true}),
-      action('展次与签发', openArchive, {class: 'alt', 'data-gallery': true})), reading, production);
+      action('展次与签发', openArchive, {class: 'alt', 'data-gallery': true}),
+      action('换展接缝', openSeam, {class: 'alt', 'data-seam': true})), reading, production, seam);
   return async (fresh, kind) => {
     work = fresh;
     revision.textContent = '工作版 ' + work.revision;

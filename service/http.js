@@ -4,7 +4,7 @@ import {extname, resolve} from 'node:path';
 import {check, Invalid} from '../programme/contract.js';
 import {waveform, wav, signature} from '../media/wave.js';
 import {sourceInfo} from '../media/sources.js';
-import {dispatchSlip} from '../programme/report.js';
+import {dispatchSlip, dispatchBridgeSlip} from '../programme/report.js';
 
 const types = {
   '.js': 'text/javascript; charset=utf-8',
@@ -68,6 +68,15 @@ function readApi(request, response, path, desk) {
     }
     return json(response, 200, entry);
   }
+  if (path === '/api/bridge') return json(response, 200, desk.bridgeState());
+  const bridgeSlip = path.match(/^\/api\/bridge\/receipt\.txt$/u);
+  if (bridgeSlip) {
+    const record = desk.bridgeConfirmed();
+    check(record, 'missing_bridge', '还没有确认过的接缝回执', 404);
+    return emit(response, 200, 'text/plain; charset=utf-8', dispatchBridgeSlip(record), {
+      'cache-control': 'no-store', 'content-disposition': 'attachment; filename="bridge-receipt.txt"',
+    });
+  }
   const graph = path.match(/^\/api\/outline\/([a-z]+)\/(\d+)$/u);
   if (graph) {
     const info = sourceInfo(graph[1]);
@@ -103,8 +112,13 @@ export function webDesk(desk, directory) {
       const path = new URL(request.url, 'http://localhost').pathname;
       if (request.method === 'POST') {
         const action = path.match(/^\/api\/desk\/([a-z]+)\/(save|hear|issue)$/u);
-        check(action, 'missing', '没有这个办理入口', 404);
-        const result = desk.perform(action[1], action[2], request.headers['x-operation'], await object(request));
+        if (action) {
+          const result = desk.perform(action[1], action[2], request.headers['x-operation'], await object(request));
+          return json(response, result.reused ? 200 : 201, result);
+        }
+        const bridge = path.match(/^\/api\/bridge\/(bridge-save|bridge-hear)$/u);
+        check(bridge, 'missing', '没有这个办理入口', 404);
+        const result = desk.bridgePerform(bridge[1], request.headers['x-operation'], await object(request));
         return json(response, result.reused ? 200 : 201, result);
       }
       check(request.method === 'GET', 'method', '该入口仅支持读取', 405);

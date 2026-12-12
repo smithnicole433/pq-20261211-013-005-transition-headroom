@@ -27,4 +27,12 @@ export function deskRequest(scene, action, input, key) {
   }).then(response => response.json());
 }
 
+export function bridgeRequest(action, input, key) {
+  return request('bridge/' + action, {
+    headers: {'content-type': 'application/json', 'x-operation': key},
+    method: 'POST',
+    body: JSON.stringify(input),
+  }).then(response => response.json());
+}
+
 export const soundUrl = track => 'audio/' + track.id + '/' + track.generation + '.wav';
